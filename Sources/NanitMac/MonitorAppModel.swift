@@ -11,6 +11,7 @@ public final class MonitorAppModel: ObservableObject {
     @Published public var useFahrenheit: Bool = false
 
     @Published public private(set) var endpoint: BridgeEndpointConfig
+    @Published public private(set) var activeBaseURLString: String
     public let player: WebRTCPlayerController
 
     private var bridgeClient: BridgeClient
@@ -20,6 +21,7 @@ public final class MonitorAppModel: ObservableObject {
 
     public init(endpoint: BridgeEndpointConfig = BridgeEndpointConfig()) {
         self.endpoint = endpoint
+        self.activeBaseURLString = endpoint.baseURLString
         self.bridgeClient = BridgeClient(config: endpoint)
         self.player = WebRTCPlayerController()
 
@@ -53,9 +55,14 @@ public final class MonitorAppModel: ObservableObject {
                     self?.handleBridgeEvent(event)
                 }
             },
-            onOffline: { [weak self] retryIn in
+            onEndpointResolved: { [weak self] resolved in
                 Task { @MainActor in
-                    self?.state.markBridgeOffline(retryInSeconds: retryIn)
+                    self?.activeBaseURLString = resolved.baseURLString
+                }
+            },
+            onOffline: { [weak self] retryIn, reason in
+                Task { @MainActor in
+                    self?.state.markBridgeOffline(retryInSeconds: retryIn, reason: reason)
                     self?.syncPlayerConnection()
                 }
             }
@@ -110,7 +117,7 @@ public final class MonitorAppModel: ObservableObject {
     private func syncPlayerConnection() {
         if state.shouldConnectStream, let uid = state.baby?.babyUID {
             player.ensureConnected(
-                baseURL: endpoint.baseHTTPURL.absoluteString,
+                baseURL: activeBaseURLString,
                 babyUID: uid,
                 token: endpoint.token
             )
@@ -120,7 +127,11 @@ public final class MonitorAppModel: ObservableObject {
     }
 
     public func updateEndpoint(baseURLString: String, token: String?) {
-        let newConfig = BridgeEndpointConfig(baseURLString: baseURLString, token: token)
+        let newConfig = BridgeEndpointConfig(
+            baseURLString: baseURLString,
+            fallbackURLStrings: endpoint.fallbackURLStrings,
+            token: token
+        )
         UserDefaults.standard.set(newConfig.baseURLString, forKey: "NanitBridgeURL")
         if let tok = newConfig.token {
             UserDefaults.standard.set(tok, forKey: "NanitBridgeToken")
@@ -130,6 +141,7 @@ public final class MonitorAppModel: ObservableObject {
         bridgeClient.stopListening()
         player.disconnect()
         endpoint = newConfig
+        activeBaseURLString = newConfig.baseURLString
         bridgeClient = BridgeClient(config: newConfig)
         start()
     }
@@ -209,10 +221,14 @@ public final class MonitorAppModel: ObservableObject {
     public func retryConnection() {
         Task {
             await bridgeClient.triggerRefresh()
-            if let response = try? await bridgeClient.fetchStatus() {
+            do {
+                let (response, resolved) = try await bridgeClient.fetchStatus()
+                activeBaseURLString = resolved.baseURLString
                 state.applyBridgeStatus(response, now: Date())
                 syncPlayerConnection()
                 syncPlayerAudio()
+            } catch {
+                state.markBridgeOffline(retryInSeconds: 5, reason: error.localizedDescription)
             }
         }
     }

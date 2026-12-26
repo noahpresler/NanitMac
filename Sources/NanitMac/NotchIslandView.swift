@@ -458,15 +458,17 @@ struct NotchIslandView: View {
     // 5. BRIDGE OFFLINE (Honest error state with Retry)
     private func bridgeOfflineView(retryIn: Int) -> some View {
         let topPad: CGFloat = isNotchFused ? metrics.notchHeight + 6 : 12
+        let subtitle = model.state.lastBridgeError.map { "\($0) · Retrying in \(retryIn)s" } ?? "Retrying in \(retryIn)s"
         return HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Bridge unreachable")
                     .font(MiaraFonts.sans(12, weight: .semibold))
                     .foregroundStyle(MiaraPalette.dangerDark)
-                Text("Retrying in \(retryIn)s")
+                Text(subtitle)
                     .font(MiaraFonts.sans(11))
                     .monospacedDigit()
                     .foregroundStyle(MiaraPalette.charcoalInkMuted)
+                    .lineLimit(2)
             }
             Spacer(minLength: 8)
             Button("Retry") {

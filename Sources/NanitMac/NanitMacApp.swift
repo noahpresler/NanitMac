@@ -26,12 +26,22 @@ final class NanitMacAppDelegate: NSObject, NSApplicationDelegate {
             urlStr = "http://127.0.0.1:\(port)"
         }
 
+        let fallbackRaw = (info["NanitBridgeFallbacks"] as? String) ?? ""
+        let fallbacks = fallbackRaw
+            .split(separator: ",")
+            .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+
         let token: String? =
             env["NANIT_LOCAL_TOKEN"]
             ?? defaults.string(forKey: "NanitBridgeToken")
             ?? (info["NanitBridgeToken"] as? String)
 
-        let endpoint = BridgeEndpointConfig(baseURLString: urlStr, token: token)
+        let endpoint = BridgeEndpointConfig(
+            baseURLString: urlStr,
+            fallbackURLStrings: fallbacks,
+            token: token
+        )
         let model = MonitorAppModel(endpoint: endpoint)
         self.model = model
         self.panelController = NotchPanelController(model: model)

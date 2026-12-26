@@ -76,7 +76,9 @@ public struct BabyMonitorStatus: Codable, Equatable, Identifiable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         babyUID = try c.decode(String.self, forKey: .babyUID)
         childID = try c.decodeIfPresent(String.self, forKey: .childID)
-        name = try c.decodeIfPresent(String.self, forKey: .name) ?? "Baby"
+        let rawName = try c.decodeIfPresent(String.self, forKey: .name) ?? "Baby"
+        let trimmedName = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        name = trimmedName.isEmpty ? "Baby" : trimmedName
         asleep = try c.decodeIfPresent(Bool.self, forKey: .asleep) ?? false
         settling = try c.decodeIfPresent(Bool.self, forKey: .settling) ?? false
         napActive = try c.decodeIfPresent(Bool.self, forKey: .napActive) ?? false

@@ -22,11 +22,15 @@ if [ -d "$BUNDLE_RES" ]; then
 fi
 
 BRIDGE_URL="${BRIDGE_URL:-}"
+BRIDGE_FALLBACKS="${BRIDGE_FALLBACKS:-}"
 BRIDGE_TOKEN="${BRIDGE_TOKEN:-}"
 
 EXTRA_PLIST=""
 if [ -n "$BRIDGE_URL" ]; then
   EXTRA_PLIST+="  <key>NanitBridgeURL</key><string>${BRIDGE_URL}</string>"$'\n'
+fi
+if [ -n "$BRIDGE_FALLBACKS" ]; then
+  EXTRA_PLIST+="  <key>NanitBridgeFallbacks</key><string>${BRIDGE_FALLBACKS}</string>"$'\n'
 fi
 if [ -n "$BRIDGE_TOKEN" ]; then
   EXTRA_PLIST+="  <key>NanitBridgeToken</key><string>${BRIDGE_TOKEN}</string>"$'\n'
@@ -44,9 +48,9 @@ cat > "$CONTENTS/Info.plist" <<PLIST
   <key>CFBundleIdentifier</key>
   <string>com.getmiara.nanitmac</string>
   <key>CFBundleVersion</key>
-  <string>1</string>
+  <string>2</string>
   <key>CFBundleShortVersionString</key>
-  <string>1.0.0</string>
+  <string>1.0.1</string>
   <key>CFBundleExecutable</key>
   <string>NanitMac</string>
   <key>CFBundlePackageType</key>
@@ -55,6 +59,8 @@ cat > "$CONTENTS/Info.plist" <<PLIST
   <string>14.0</string>
   <key>LSUIElement</key>
   <true/>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>NanitMac connects to your local nanit-bridge on your home network or Tailscale to show live nap status and video.</string>
   <key>NSAppTransportSecurity</key>
   <dict>
     <key>NSAllowsArbitraryLoads</key>

@@ -62,6 +62,7 @@ public struct MonitorStateMachine: Equatable, Sendable {
 
     public private(set) var bridgeConnected: Bool = false
     public private(set) var retryInSeconds: Int = 5
+    public private(set) var lastBridgeError: String?
     public private(set) var baby: BabyMonitorStatus?
     public private(set) var manualWatch: Bool = false
     public private(set) var dismissedForSleepKey: String?
@@ -147,6 +148,7 @@ public struct MonitorStateMachine: Equatable, Sendable {
     public mutating func applyBridgeStatus(_ response: BridgeStatusResponse, now: Date) {
         bridgeConnected = true
         retryInSeconds = 5
+        lastBridgeError = nil
 
         let previousKey = currentSleepKey
         let chosen = response.babies.first(where: { $0.napActive }) ?? response.babies.first
@@ -178,9 +180,10 @@ public struct MonitorStateMachine: Equatable, Sendable {
         }
     }
 
-    public mutating func markBridgeOffline(retryInSeconds: Int) {
+    public mutating func markBridgeOffline(retryInSeconds: Int, reason: String? = nil) {
         bridgeConnected = false
         self.retryInSeconds = max(1, retryInSeconds)
+        self.lastBridgeError = reason
         autoUnmuteDeadline = nil
         cryingStartedAt = nil
     }

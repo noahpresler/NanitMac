@@ -218,22 +218,31 @@ private struct MenuBarPopoverView: View {
                 .fill(MiaraPalette.charcoalHairline)
                 .frame(height: 0.5)
 
-            HStack {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(model.state.bridgeConnected ? MiaraPalette.careDark : MiaraPalette.dangerDark)
-                        .frame(width: 6, height: 6)
-                    Text(model.state.bridgeConnected ? "Bridge connected" : "Bridge unreachable")
-                        .font(MiaraFonts.sans(11.5))
-                        .foregroundStyle(MiaraPalette.charcoalInkMuted)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(model.state.bridgeConnected ? MiaraPalette.careDark : MiaraPalette.dangerDark)
+                            .frame(width: 6, height: 6)
+                        Text(model.state.bridgeConnected ? "Bridge connected" : "Bridge unreachable")
+                            .font(MiaraFonts.sans(11.5))
+                            .foregroundStyle(MiaraPalette.charcoalInkMuted)
+                    }
+                    Spacer()
+                    Button("Quit") {
+                        NSApp.terminate(nil)
+                    }
+                    .buttonStyle(.plain)
+                    .font(MiaraFonts.sans(11.5, weight: .medium))
+                    .foregroundStyle(MiaraPalette.charcoalInkMuted)
                 }
-                Spacer()
-                Button("Quit") {
-                    NSApp.terminate(nil)
+
+                if !model.state.bridgeConnected, let reason = model.state.lastBridgeError, !reason.isEmpty {
+                    Text(reason)
+                        .font(MiaraFonts.sans(10.5))
+                        .foregroundStyle(MiaraPalette.dangerDark)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .buttonStyle(.plain)
-                .font(MiaraFonts.sans(11.5, weight: .medium))
-                .foregroundStyle(MiaraPalette.charcoalInkMuted)
             }
         }
         .padding(14)
