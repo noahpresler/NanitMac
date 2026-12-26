@@ -143,14 +143,16 @@ public final class BridgeClient: @unchecked Sendable {
         self.activeEndpoint = config.candidateEndpoints.first ?? config
 
         let httpCfg = URLSessionConfiguration.ephemeral
-        httpCfg.timeoutIntervalForRequest = 6
-        httpCfg.timeoutIntervalForResource = 12
+        httpCfg.timeoutIntervalForRequest = 12
+        httpCfg.timeoutIntervalForResource = 20
+        httpCfg.connectionProxyDictionary = [:]
         self.httpSession = URLSession(configuration: httpCfg)
 
         let wsCfg = URLSessionConfiguration.ephemeral
         wsCfg.timeoutIntervalForRequest = .infinity
         wsCfg.timeoutIntervalForResource = .infinity
         wsCfg.waitsForConnectivity = false
+        wsCfg.connectionProxyDictionary = [:]
         self.wsSession = URLSession(configuration: wsCfg)
     }
 
@@ -166,17 +168,21 @@ public final class BridgeClient: @unchecked Sendable {
             candidates.insert(preferred, at: 0)
         }
 
+        var primaryError: Error?
         var lastError: Error = BridgeClientError.network("No bridge URL configured")
-        for candidate in candidates {
+        for (index, candidate) in candidates.enumerated() {
             do {
                 let status = try await fetchStatus(from: candidate)
                 activeEndpoint = candidate
                 return (status, candidate)
             } catch {
+                if index == 0 {
+                    primaryError = error
+                }
                 lastError = error
             }
         }
-        throw lastError
+        throw primaryError ?? lastError
     }
 
     private func fetchStatus(from endpoint: BridgeEndpointConfig) async throws -> BridgeStatusResponse {

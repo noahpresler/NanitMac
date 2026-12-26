@@ -48,9 +48,9 @@ cat > "$CONTENTS/Info.plist" <<PLIST
   <key>CFBundleIdentifier</key>
   <string>com.getmiara.nanitmac</string>
   <key>CFBundleVersion</key>
-  <string>2</string>
+  <string>3</string>
   <key>CFBundleShortVersionString</key>
-  <string>1.0.1</string>
+  <string>1.0.2</string>
   <key>CFBundleExecutable</key>
   <string>NanitMac</string>
   <key>CFBundlePackageType</key>
@@ -72,7 +72,16 @@ ${EXTRA_PLIST}</dict>
 </plist>
 PLIST
 
-codesign --force --deep --sign - "$APP_DIR" 2>/dev/null || true
+SIGN_ID="${CODESIGN_IDENTITY:-}"
+if [ -z "$SIGN_ID" ]; then
+  SIGN_ID="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development|Developer ID Application/{print $2; exit}' || true)"
+fi
+if [ -n "$SIGN_ID" ]; then
+  echo "Signing with: $SIGN_ID"
+  codesign --force --deep --sign "$SIGN_ID" "$APP_DIR"
+else
+  codesign --force --deep --sign - "$APP_DIR" 2>/dev/null || true
+fi
 rm -f "$ROOT/build/NanitMac.zip"
 (cd "$ROOT/build" && ditto -c -k --sequesterRsrc --keepParent NanitMac.app NanitMac.zip)
 echo "Built $APP_DIR and $ROOT/build/NanitMac.zip"
