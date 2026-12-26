@@ -10,8 +10,28 @@ final class NanitMacAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         MiaraFonts.registerBundledFonts()
 
-        let port = Int(ProcessInfo.processInfo.environment["NANIT_LOCAL_PORT"] ?? "") ?? 18492
-        let endpoint = BridgeEndpointConfig(host: "127.0.0.1", port: port)
+        let env = ProcessInfo.processInfo.environment
+        let defaults = UserDefaults.standard
+        let info = Bundle.main.infoDictionary ?? [:]
+
+        let urlStr: String
+        if let envURL = env["NANIT_BRIDGE_URL"], !envURL.isEmpty {
+            urlStr = envURL
+        } else if let savedURL = defaults.string(forKey: "NanitBridgeURL"), !savedURL.isEmpty {
+            urlStr = savedURL
+        } else if let plistURL = info["NanitBridgeURL"] as? String, !plistURL.isEmpty {
+            urlStr = plistURL
+        } else {
+            let port = Int(env["NANIT_LOCAL_PORT"] ?? "") ?? 18492
+            urlStr = "http://127.0.0.1:\(port)"
+        }
+
+        let token: String? =
+            env["NANIT_LOCAL_TOKEN"]
+            ?? defaults.string(forKey: "NanitBridgeToken")
+            ?? (info["NanitBridgeToken"] as? String)
+
+        let endpoint = BridgeEndpointConfig(baseURLString: urlStr, token: token)
         let model = MonitorAppModel(endpoint: endpoint)
         self.model = model
         self.panelController = NotchPanelController(model: model)

@@ -10,10 +10,10 @@ public final class MonitorAppModel: ObservableObject {
     @Published public private(set) var streamPhase: StreamPhase = .idle
     @Published public var useFahrenheit: Bool = false
 
-    public let endpoint: BridgeEndpointConfig
+    @Published public private(set) var endpoint: BridgeEndpointConfig
     public let player: WebRTCPlayerController
 
-    private let bridgeClient: BridgeClient
+    private var bridgeClient: BridgeClient
     private var tickTimer: Timer?
     private var hoverOutTask: Task<Void, Never>?
     private var cancellables: Set<AnyCancellable> = []
@@ -109,10 +109,29 @@ public final class MonitorAppModel: ObservableObject {
 
     private func syncPlayerConnection() {
         if state.shouldConnectStream, let uid = state.baby?.babyUID {
-            player.ensureConnected(baseURL: endpoint.baseHTTPURL.absoluteString, babyUID: uid)
+            player.ensureConnected(
+                baseURL: endpoint.baseHTTPURL.absoluteString,
+                babyUID: uid,
+                token: endpoint.token
+            )
         } else {
             player.disconnect()
         }
+    }
+
+    public func updateEndpoint(baseURLString: String, token: String?) {
+        let newConfig = BridgeEndpointConfig(baseURLString: baseURLString, token: token)
+        UserDefaults.standard.set(newConfig.baseURLString, forKey: "NanitBridgeURL")
+        if let tok = newConfig.token {
+            UserDefaults.standard.set(tok, forKey: "NanitBridgeToken")
+        } else {
+            UserDefaults.standard.removeObject(forKey: "NanitBridgeToken")
+        }
+        bridgeClient.stopListening()
+        player.disconnect()
+        endpoint = newConfig
+        bridgeClient = BridgeClient(config: newConfig)
+        start()
     }
 
     private func syncPlayerAudio() {

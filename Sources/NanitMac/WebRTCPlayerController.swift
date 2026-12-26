@@ -24,10 +24,11 @@ public final class WebRTCPlayerController: NSObject, ObservableObject, WKScriptM
     public let webView: WKWebView
 
     private var isPageReady = false
-    private var desiredConnection: (baseURL: String, babyUID: String)?
-    private var activeConnection: (baseURL: String, babyUID: String)?
+    private var desiredConnection: (baseURL: String, babyUID: String, token: String?)?
+    private var activeConnection: (baseURL: String, babyUID: String, token: String?)?
     private var currentMuted = true
     private var currentVolume = 0.65
+    private var loadedOriginURL: String = "http://127.0.0.1:18492/"
 
     public override init() {
         let config = WKWebViewConfiguration()
@@ -51,24 +52,35 @@ public final class WebRTCPlayerController: NSObject, ObservableObject, WKScriptM
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "monitor")
     }
 
-    private func loadPlayerPage() {
+    private func loadPlayerPage(originURL: String = "http://127.0.0.1:18492/") {
+        loadedOriginURL = originURL
+        isPageReady = false
         if let url = Bundle.module.url(forResource: "player", withExtension: "html"),
            let html = try? String(contentsOf: url, encoding: .utf8) {
-            webView.loadHTMLString(html, baseURL: URL(string: "http://127.0.0.1:18492/"))
+            webView.loadHTMLString(html, baseURL: URL(string: originURL))
         }
     }
 
-    public func ensureConnected(baseURL: String, babyUID: String) {
-        desiredConnection = (baseURL, babyUID)
-        guard isPageReady else { return }
-        if activeConnection?.baseURL == baseURL && activeConnection?.babyUID == babyUID {
+    public func ensureConnected(baseURL: String, babyUID: String, token: String? = nil) {
+        desiredConnection = (baseURL, babyUID, token)
+        let origin = baseURL.hasSuffix("/") ? baseURL : "\(baseURL)/"
+        if origin != loadedOriginURL {
+            activeConnection = nil
+            loadPlayerPage(originURL: origin)
             return
         }
-        activeConnection = (baseURL, babyUID)
+        guard isPageReady else { return }
+        if activeConnection?.baseURL == baseURL &&
+           activeConnection?.babyUID == babyUID &&
+           activeConnection?.token == token {
+            return
+        }
+        activeConnection = (baseURL, babyUID, token)
         streamPhase = .connecting
         let escapedBase = jsEscape(baseURL)
         let escapedUID = jsEscape(babyUID)
-        webView.evaluateJavaScript("window.NanitPlayer && window.NanitPlayer.connect(\(escapedBase), \(escapedUID));")
+        let escapedToken = jsEscape(token ?? "")
+        webView.evaluateJavaScript("window.NanitPlayer && window.NanitPlayer.connect(\(escapedBase), \(escapedUID), \(escapedToken));")
         applyAudioJS()
     }
 
@@ -119,7 +131,7 @@ public final class WebRTCPlayerController: NSObject, ObservableObject, WKScriptM
             isPageReady = true
             applyAudioJS()
             if let desired = desiredConnection {
-                ensureConnected(baseURL: desired.baseURL, babyUID: desired.babyUID)
+                ensureConnected(baseURL: desired.baseURL, babyUID: desired.babyUID, token: desired.token)
             }
         case "state":
             let st = body["state"] as? String ?? ""

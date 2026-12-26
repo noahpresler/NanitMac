@@ -21,7 +21,18 @@ if [ -d "$BUNDLE_RES" ]; then
   cp -R "$BUNDLE_RES" "$CONTENTS/Resources/"
 fi
 
-cat > "$CONTENTS/Info.plist" <<'PLIST'
+BRIDGE_URL="${BRIDGE_URL:-}"
+BRIDGE_TOKEN="${BRIDGE_TOKEN:-}"
+
+EXTRA_PLIST=""
+if [ -n "$BRIDGE_URL" ]; then
+  EXTRA_PLIST+="  <key>NanitBridgeURL</key><string>${BRIDGE_URL}</string>"$'\n'
+fi
+if [ -n "$BRIDGE_TOKEN" ]; then
+  EXTRA_PLIST+="  <key>NanitBridgeToken</key><string>${BRIDGE_TOKEN}</string>"$'\n'
+fi
+
+cat > "$CONTENTS/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -46,12 +57,16 @@ cat > "$CONTENTS/Info.plist" <<'PLIST'
   <true/>
   <key>NSAppTransportSecurity</key>
   <dict>
+    <key>NSAllowsArbitraryLoads</key>
+    <true/>
     <key>NSAllowsLocalNetworking</key>
     <true/>
   </dict>
-</dict>
+${EXTRA_PLIST}</dict>
 </plist>
 PLIST
 
 codesign --force --deep --sign - "$APP_DIR" 2>/dev/null || true
-echo "Built $APP_DIR"
+rm -f "$ROOT/build/NanitMac.zip"
+(cd "$ROOT/build" && ditto -c -k --sequesterRsrc --keepParent NanitMac.app NanitMac.zip)
+echo "Built $APP_DIR and $ROOT/build/NanitMac.zip"

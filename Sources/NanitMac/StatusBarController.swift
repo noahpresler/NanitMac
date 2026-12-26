@@ -121,6 +121,10 @@ private struct MenuBarPopoverView: View {
     @ObservedObject var model: MonitorAppModel
     let closePopover: () -> Void
 
+    @State private var editingBridge = false
+    @State private var draftURL = ""
+    @State private var draftToken = ""
+
     private var babyName: String {
         model.state.baby?.name ?? "Baby"
     }
@@ -177,6 +181,37 @@ private struct MenuBarPopoverView: View {
                 ) {
                     model.useFahrenheit.toggle()
                 }
+
+                popoverButton(
+                    title: editingBridge ? "Hide bridge settings" : "Bridge settings",
+                    shortcut: nil
+                ) {
+                    if !editingBridge {
+                        draftURL = model.endpoint.baseURLString
+                        draftToken = model.endpoint.token ?? ""
+                    }
+                    editingBridge.toggle()
+                }
+            }
+
+            if editingBridge {
+                VStack(alignment: .leading, spacing: 6) {
+                    TextField("http://100.x.x.x:18492", text: $draftURL)
+                        .textFieldStyle(.roundedBorder)
+                        .font(MiaraFonts.sans(11.5))
+                    SecureField("Bridge token (optional)", text: $draftToken)
+                        .textFieldStyle(.roundedBorder)
+                        .font(MiaraFonts.sans(11.5))
+                    HStack {
+                        Spacer()
+                        Button("Save") {
+                            model.updateEndpoint(baseURLString: draftURL, token: draftToken)
+                            editingBridge = false
+                        }
+                        .buttonStyle(MiaraPrimaryButtonStyle())
+                    }
+                }
+                .padding(.top, 2)
             }
 
             Rectangle()

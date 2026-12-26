@@ -1,16 +1,30 @@
 import Foundation
 
 public struct BridgeEndpointConfig: Equatable, Sendable {
-    public let host: String
-    public let port: Int
+    public let baseURLString: String
+    public let token: String?
 
-    public init(host: String = "127.0.0.1", port: Int = 18492) {
-        self.host = host
-        self.port = port
+    public init(host: String = "127.0.0.1", port: Int = 18492, token: String? = nil) {
+        self.baseURLString = "http://\(host):\(port)"
+        self.token = token?.isEmpty == true ? nil : token
+    }
+
+    public init(baseURLString: String, token: String? = nil) {
+        let trimmed = baseURLString.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        if trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://") {
+            self.baseURLString = trimmed
+        } else if !trimmed.isEmpty {
+            self.baseURLString = "http://\(trimmed)"
+        } else {
+            self.baseURLString = "http://127.0.0.1:18492"
+        }
+        let cleanedTok = token?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.token = (cleanedTok?.isEmpty == false) ? cleanedTok : nil
     }
 
     public var baseHTTPURL: URL {
-        URL(string: "http://\(host):\(port)")!
+        URL(string: baseURLString) ?? URL(string: "http://127.0.0.1:18492")!
     }
 
     public var statusURL: URL {
@@ -18,7 +32,12 @@ public struct BridgeEndpointConfig: Equatable, Sendable {
     }
 
     public var eventsWebSocketURL: URL {
-        URL(string: "ws://\(host):\(port)/local/events")!
+        var comps = URLComponents(url: baseHTTPURL.appendingPathComponent("local/events"), resolvingAgainstBaseURL: false)!
+        comps.scheme = (comps.scheme == "https") ? "wss" : "ws"
+        if let token {
+            comps.queryItems = [URLQueryItem(name: "token", value: token)]
+        }
+        return comps.url!
     }
 
     public var refreshURL: URL {
@@ -35,6 +54,16 @@ public struct BridgeEndpointConfig: Equatable, Sendable {
 
     public func snapshotURL(babyUID: String) -> URL {
         baseHTTPURL.appendingPathComponent("local/snapshot/\(babyUID)")
+    }
+
+    public func authorizedRequest(url: URL, method: String = "GET") -> URLRequest {
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        if let token {
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        return req
     }
 }
 
@@ -54,8 +83,7 @@ public final class BridgeClient: @unchecked Sendable {
     }
 
     public func fetchStatus() async throws -> BridgeStatusResponse {
-        var req = URLRequest(url: config.statusURL)
-        req.cachePolicy = .reloadIgnoringLocalCacheData
+        let req = config.authorizedRequest(url: config.statusURL)
         let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw URLError(.badServerResponse)
@@ -64,8 +92,7 @@ public final class BridgeClient: @unchecked Sendable {
     }
 
     public func triggerRefresh() async {
-        var req = URLRequest(url: config.refreshURL)
-        req.httpMethod = "POST"
+        let req = config.authorizedRequest(url: config.refreshURL, method: "POST")
         _ = try? await session.data(for: req)
     }
 

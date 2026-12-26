@@ -28,6 +28,7 @@
   let pc = null;
   let sessionId = null;
   let bridgeBase = 'http://127.0.0.1:18492';
+  let authToken = '';
   let currentBabyUID = null;
   let muted = true;
   let volume = 0.65;
@@ -168,6 +169,12 @@
     prevLuma = null;
   }
 
+  function authHeaders(extra) {
+    const h = { ...(extra || {}) };
+    if (authToken) h['Authorization'] = `Bearer ${authToken}`;
+    return h;
+  }
+
   async function teardown(notifyBridge = true) {
     if (reconnectTimer) {
       clearTimeout(reconnectTimer);
@@ -183,13 +190,17 @@
     }
     video.srcObject = null;
     if (notifyBridge && oldSid) {
-      fetch(`${bridgeBase}/local/webrtc/${encodeURIComponent(oldSid)}`, { method: 'DELETE' }).catch(() => {});
+      fetch(`${bridgeBase}/local/webrtc/${encodeURIComponent(oldSid)}`, {
+        method: 'DELETE',
+        headers: authHeaders(),
+      }).catch(() => {});
     }
   }
 
-  async function connect(baseUrl, babyUID) {
+  async function connect(baseUrl, babyUID, token) {
     stopped = false;
     bridgeBase = baseUrl || bridgeBase;
+    authToken = token || '';
     currentBabyUID = babyUID;
     await teardown(true);
     post('state', { state: 'connecting' });
@@ -250,7 +261,7 @@
 
       const resp = await fetch(`${bridgeBase}/local/webrtc/offer`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           baby_uid: currentBabyUID,
           offer_sdp: peer.localDescription.sdp,
@@ -262,7 +273,10 @@
       const data = await resp.json();
       if (stopped || pc !== peer) {
         if (data.session_id) {
-          fetch(`${bridgeBase}/local/webrtc/${encodeURIComponent(data.session_id)}`, { method: 'DELETE' }).catch(() => {});
+          fetch(`${bridgeBase}/local/webrtc/${encodeURIComponent(data.session_id)}`, {
+            method: 'DELETE',
+            headers: authHeaders(),
+          }).catch(() => {});
         }
         return;
       }
@@ -281,7 +295,7 @@
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
       if (!stopped && currentBabyUID) {
-        connect(bridgeBase, currentBabyUID);
+        connect(bridgeBase, currentBabyUID, authToken);
       }
     }, 2500);
   }
@@ -292,8 +306,8 @@
   });
 
   window.NanitPlayer = {
-    connect(baseUrl, babyUID) {
-      connect(baseUrl, babyUID);
+    connect(baseUrl, babyUID, token) {
+      connect(baseUrl, babyUID, token);
     },
     disconnect() {
       stopped = true;
