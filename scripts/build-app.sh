@@ -120,6 +120,10 @@ ASC_ISSUER_ID="${ASC_ISSUER_ID:-}"
 ASC_KEY_ID="${ASC_KEY_ID:-}"
 ASC_KEY_PATH="${ASC_KEY_PATH:-}"
 
+if [ -z "$ASC_ISSUER_ID" ] && [ -f "$HOME/.appstoreconnect/issuer_id" ]; then
+  ASC_ISSUER_ID="$(tr -d '[:space:]' < "$HOME/.appstoreconnect/issuer_id")"
+fi
+
 if [ -z "$ASC_KEY_PATH" ]; then
   FIRST_KEY="$(ls "$HOME/.appstoreconnect/private_keys"/AuthKey_*.p8 2>/dev/null | head -n 1 || true)"
   if [ -n "$FIRST_KEY" ]; then
