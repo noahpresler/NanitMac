@@ -41,9 +41,72 @@ final class MonitorStateMachineTests: XCTestCase {
         XCTAssertEqual(sm.presentationMode, .calm)
         XCTAssertTrue(sm.shouldConnectStream)
 
-        sm.applyBridgeStatus(BridgeStatusResponse(ok: true, babies: [makeBaby(napActive: false, asleep: false)]), now: now)
+        sm.applyBridgeStatus(
+            BridgeStatusResponse(ok: true, babies: [makeBaby(napActive: false, asleep: false, cribState: "empty", breathingState: "off")]),
+            now: now
+        )
         XCTAssertEqual(sm.presentationMode, .hidden)
         XCTAssertFalse(sm.shouldConnectStream)
+    }
+
+    func testNonMiaraFallbackUsesNanitCribAndSleepDetection() {
+        var sm = MonitorStateMachine()
+        let t0 = Date(timeIntervalSince1970: 1_700_003_600)
+        let cribAt = Date(timeIntervalSince1970: 1_700_001_800) // 30m before t0
+
+        // Empty crib with no Miara nap stays hidden
+        let empty = BabyMonitorStatus(
+            babyUID: "b2",
+            childID: nil,
+            name: "Leo",
+            asleep: false,
+            settling: false,
+            napActive: false,
+            sleepStartedAt: nil,
+            cribState: "empty",
+            cribActivityAt: cribAt,
+            breathingState: "off"
+        )
+        sm.applyBridgeStatus(BridgeStatusResponse(ok: true, babies: [empty]), now: t0)
+        XCTAssertEqual(sm.presentationMode, .hidden)
+        XCTAssertNil(empty.effectiveSleepStartedAt)
+
+        // Nanit reports baby in crib / asleep with no Miara nap_active -> auto-opens with Nanit cribActivityAt timer
+        let nanitAsleep = BabyMonitorStatus(
+            babyUID: "b2",
+            childID: nil,
+            name: "Leo",
+            asleep: true,
+            settling: false,
+            napActive: false,
+            sleepStartedAt: nil,
+            cribState: "asleep",
+            cribActivityAt: cribAt,
+            breathingState: "monitoring"
+        )
+        sm.applyBridgeStatus(BridgeStatusResponse(ok: true, babies: [nanitAsleep]), now: t0)
+        XCTAssertEqual(sm.presentationMode, .calm)
+        XCTAssertTrue(sm.canTriggerMotionAlert)
+        XCTAssertEqual(nanitAsleep.effectiveSleepStartedAt, cribAt)
+        XCTAssertEqual(MonitorFormatters.napDuration(since: nanitAsleep.effectiveSleepStartedAt, now: t0), "30m")
+
+        // Dismissing stays dismissed even if Miara syncs a slightly refined start time 2m later
+        sm.dismissMonitor()
+        XCTAssertEqual(sm.presentationMode, .hidden)
+        let miaraRefined = BabyMonitorStatus(
+            babyUID: "b2",
+            childID: "c2",
+            name: "Leo",
+            asleep: true,
+            settling: false,
+            napActive: true,
+            sleepStartedAt: cribAt.addingTimeInterval(120),
+            cribState: "asleep",
+            cribActivityAt: cribAt,
+            breathingState: "monitoring"
+        )
+        sm.applyBridgeStatus(BridgeStatusResponse(ok: true, babies: [miaraRefined]), now: t0.addingTimeInterval(120))
+        XCTAssertEqual(sm.presentationMode, .hidden)
     }
 
     func testGentleMotionGrowsAndSettlesAfterTwelveSecondsWithoutUnmuting() {

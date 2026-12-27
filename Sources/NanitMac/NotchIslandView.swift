@@ -10,7 +10,7 @@ struct NotchIslandView: View {
     private var isNotchFused: Bool { metrics.hasHardwareNotch && mode != .pinned }
 
     private var sleepDurationText: String? {
-        MonitorFormatters.napDuration(since: baby?.sleepStartedAt, now: model.now)
+        MonitorFormatters.napDuration(since: baby?.effectiveSleepStartedAt, now: model.now)
     }
 
     private var hasNapTimer: Bool {
@@ -18,7 +18,7 @@ struct NotchIslandView: View {
     }
 
     private var asleepSinceText: String {
-        MonitorFormatters.asleepSince(baby?.sleepStartedAt, cribState: baby?.cribState)
+        MonitorFormatters.statusSubtitle(for: baby)
     }
 
     var body: some View {

@@ -4,11 +4,13 @@ import NanitMacCore
 @MainActor
 final class NanitMacAppDelegate: NSObject, NSApplicationDelegate {
     private var model: MonitorAppModel?
+    private var updater: AppUpdater?
     private var panelController: NotchPanelController?
     private var statusBarController: StatusBarController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         MiaraFonts.registerBundledFonts()
+        BridgeSettingsMigrator.migratePlistToUserDefaultsIfNeeded()
 
         let env = ProcessInfo.processInfo.environment
         let defaults = UserDefaults.standard
@@ -26,7 +28,10 @@ final class NanitMacAppDelegate: NSObject, NSApplicationDelegate {
             urlStr = "http://127.0.0.1:\(port)"
         }
 
-        let fallbackRaw = (info["NanitBridgeFallbacks"] as? String) ?? ""
+        let fallbackRaw =
+            defaults.string(forKey: "NanitBridgeFallbacks")
+            ?? (info["NanitBridgeFallbacks"] as? String)
+            ?? ""
         let fallbacks = fallbackRaw
             .split(separator: ",")
             .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -43,14 +48,32 @@ final class NanitMacAppDelegate: NSObject, NSApplicationDelegate {
             token: token
         )
         let model = MonitorAppModel(endpoint: endpoint)
+        let updater = AppUpdater(model: model)
         self.model = model
+        self.updater = updater
         self.panelController = NotchPanelController(model: model)
-        self.statusBarController = StatusBarController(model: model)
+        self.statusBarController = StatusBarController(model: model, updater: updater)
 
         model.start()
+        updater.start()
+
+        // When opened manually (Applications / Spotlight), immediately show the moon popover
+        // so the user sees the app opened and where it lives in the menu bar.
+        let launchedInBackground = ProcessInfo.processInfo.arguments.contains("--background")
+        if !launchedInBackground {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                self?.statusBarController?.showPopover()
+            }
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        statusBarController?.showPopover()
+        return true
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        updater?.stop()
         model?.stop()
     }
 }
