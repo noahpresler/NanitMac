@@ -22,7 +22,10 @@ cat > "$PLIST" <<PLIST
 <dict>
   <key>Label</key><string>com.getmiara.nanitmac</string>
   <key>ProgramArguments</key>
-  <array><string>/Applications/NanitMac.app/Contents/MacOS/NanitMac</string></array>
+  <array>
+    <string>/Applications/NanitMac.app/Contents/MacOS/NanitMac</string>
+    <string>--background</string>
+  </array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><false/>
 </dict>

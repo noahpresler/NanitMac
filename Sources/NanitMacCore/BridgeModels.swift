@@ -147,6 +147,38 @@ public struct BabyMonitorStatus: Codable, Equatable, Identifiable, Sendable {
         self.videoCapable = videoCapable
         self.streamWarm = streamWarm
     }
+
+    /// True when Nanit explicitly reports the crib is empty / baby is out of crib.
+    public var isCribEmpty: Bool {
+        guard let crib = cribState?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() else {
+            return false
+        }
+        return crib == "empty" || crib == "out_of_crib" || crib == "not_in_crib"
+    }
+
+    /// Active nap status: prefers Miara-synced `napActive`, and falls back to Nanit's own
+    /// sleep/crib/breathing detection for non-Miara users.
+    public var effectiveNapActive: Bool {
+        if napActive { return true }
+        if isCribEmpty { return false }
+        if asleep || settling { return true }
+        if let crib = cribState?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           crib == "asleep" || crib == "sleeping" || crib == "in_crib" {
+            return true
+        }
+        if breathingState?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "monitoring" {
+            return true
+        }
+        return false
+    }
+
+    /// Elapsed nap start time: prefers Miara's `sleepStartedAt`, falling back to Nanit's
+    /// `cribActivityAt` whenever Nanit reports an active nap/in-crib session.
+    public var effectiveSleepStartedAt: Date? {
+        if let sleepStartedAt { return sleepStartedAt }
+        guard effectiveNapActive else { return nil }
+        return cribActivityAt
+    }
 }
 
 public enum BridgeEvent: Equatable, Sendable {
@@ -233,10 +265,12 @@ public enum MonitorFormatters {
         return String(format: "%dh %02dm", hours, minutes)
     }
 
-    /// Format asleep-since subtitle in Miara voice: "Asleep since 2:14", "Crib empty", or "In crib".
+    /// Format asleep-since subtitle in Miara voice: "Asleep since 2:14", "In crib since 2:14",
+    /// "Crib empty", or "In crib".
     public static func asleepSince(
         _ start: Date?,
         cribState: String? = nil,
+        isAsleep: Bool = true,
         locale: Locale = .current,
         timeZone: TimeZone = .current
     ) -> String {
@@ -251,7 +285,26 @@ public enum MonitorFormatters {
         df.locale = locale
         df.timeZone = timeZone
         df.dateFormat = "h:mm"
-        return "Asleep since \(df.string(from: start))"
+        let prefix = isAsleep ? "Asleep since" : "In crib since"
+        return "\(prefix) \(df.string(from: start))"
+    }
+
+    /// Convenience formatter for a BabyMonitorStatus (prefers Miara start time, falls back to Nanit crib time).
+    public static func statusSubtitle(
+        for baby: BabyMonitorStatus?,
+        locale: Locale = .current,
+        timeZone: TimeZone = .current
+    ) -> String {
+        guard let baby else { return "In crib" }
+        let isAsleep = baby.asleep || baby.napActive || baby.sleepStartedAt != nil
+            || baby.cribState?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "asleep"
+        return asleepSince(
+            baby.effectiveSleepStartedAt,
+            cribState: baby.cribState,
+            isAsleep: isAsleep,
+            locale: locale,
+            timeZone: timeZone
+        )
     }
 
     /// Format room readings cleanly without placeholder dashes when missing.

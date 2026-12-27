@@ -71,7 +71,7 @@ public final class NotchPanelController: NSObject, NSWindowDelegate {
             .map { state in
                 PanelPresentationKey(
                     mode: state.presentationMode,
-                    hasNapTimer: state.baby?.sleepStartedAt != nil
+                    hasNapTimer: state.baby?.effectiveSleepStartedAt != nil
                 )
             }
             .removeDuplicates()
@@ -100,7 +100,7 @@ public final class NotchPanelController: NSObject, NSWindowDelegate {
 
         applyPresentationMode(
             model.state.presentationMode,
-            hasNapTimer: model.state.baby?.sleepStartedAt != nil,
+            hasNapTimer: model.state.baby?.effectiveSleepStartedAt != nil,
             animated: false
         )
     }

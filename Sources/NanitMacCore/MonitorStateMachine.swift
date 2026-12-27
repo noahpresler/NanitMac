@@ -102,8 +102,8 @@ public struct MonitorStateMachine: Equatable, Sendable {
     }
 
     public var currentSleepKey: String? {
-        guard let baby, baby.napActive else { return nil }
-        if let start = baby.sleepStartedAt {
+        guard let baby, baby.effectiveNapActive else { return nil }
+        if let start = baby.effectiveSleepStartedAt {
             return "\(baby.babyUID):\(Int(start.timeIntervalSince1970))"
         }
         return "\(baby.babyUID):active"
@@ -117,7 +117,7 @@ public struct MonitorStateMachine: Equatable, Sendable {
     public var shouldShowMonitor: Bool {
         if manualWatch { return true }
         guard let baby else { return false }
-        return baby.napActive && !isDismissedForCurrentNap
+        return baby.effectiveNapActive && !isDismissedForCurrentNap
     }
 
     public var shouldConnectStream: Bool {
@@ -126,12 +126,15 @@ public struct MonitorStateMachine: Equatable, Sendable {
         return baby?.videoCapable ?? true
     }
 
-    /// True only when a nap is actively tracked and telemetry does not indicate an empty crib.
+    /// True only when a nap is actively tracked (via Miara or Nanit fallback) and telemetry does not indicate an empty crib.
     public var canTriggerMotionAlert: Bool {
         guard shouldShowMonitor else { return false }
-        guard let baby, baby.napActive else { return false }
+        guard let baby, baby.effectiveNapActive else { return false }
+        if baby.isCribEmpty {
+            return false
+        }
         if let crib = baby.cribState?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-           crib == "empty" || crib == "out_of_crib" || crib == "not_in_crib" || crib == "awake" {
+           crib == "awake" && !baby.napActive {
             return false
         }
         if baby.breathingState?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "not_in_view" {
@@ -184,26 +187,45 @@ public struct MonitorStateMachine: Equatable, Sendable {
         lastBridgeError = nil
 
         let previousKey = currentSleepKey
-        let chosen = response.babies.first(where: { $0.napActive }) ?? response.babies.first
+        let previousStart = baby?.effectiveSleepStartedAt
+        let previousBabyUID = baby?.babyUID
+        let chosen = response.babies.first(where: { $0.effectiveNapActive }) ?? response.babies.first
         baby = chosen
 
         // When a brand-new nap begins, clear any prior dismissal and auto-reset mute safety.
         let newKey = currentSleepKey
+        let newStart = chosen?.effectiveSleepStartedAt
         if newKey != previousKey {
-            motionSnoozedUntil = nil
-            consecutiveMotionFrames = 0
-            lastVideoMotionFrameAt = nil
-            if newKey != nil {
-                dismissedForSleepKey = nil
+            let isSameSessionTimestampRefinement: Bool = {
+                guard previousKey != nil, newKey != nil,
+                      previousBabyUID == chosen?.babyUID,
+                      let pStart = previousStart, let nStart = newStart else {
+                    return false
+                }
+                return abs(nStart.timeIntervalSince(pStart)) < 15 * 60
+            }()
+
+            if isSameSessionTimestampRefinement {
+                // Keep dismissal intact if Miara refines Nanit's start timestamp by a few minutes on the same nap.
+                if dismissedForSleepKey == previousKey {
+                    dismissedForSleepKey = newKey
+                }
             } else {
-                // Nap ended — clear pinned/alert/manual-free state cleanly.
-                if !manualWatch {
-                    isPinned = false
-                    isHovering = false
-                    activeAlert = nil
-                    autoUnmuteDeadline = nil
-                    cryingStartedAt = nil
-                    isMuted = true
+                motionSnoozedUntil = nil
+                consecutiveMotionFrames = 0
+                lastVideoMotionFrameAt = nil
+                if newKey != nil {
+                    dismissedForSleepKey = nil
+                } else {
+                    // Nap ended — clear pinned/alert/manual-free state cleanly.
+                    if !manualWatch {
+                        isPinned = false
+                        isHovering = false
+                        activeAlert = nil
+                        autoUnmuteDeadline = nil
+                        cryingStartedAt = nil
+                        isMuted = true
+                    }
                 }
             }
         }
