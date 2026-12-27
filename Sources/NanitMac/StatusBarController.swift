@@ -203,6 +203,14 @@ private struct MenuBarPopoverView: View {
                     }
 
                     popoverButton(
+                        title: "Auto-unmute on crying",
+                        shortcut: model.state.autoUnmuteEnabled ? "On" : "Off",
+                        shortcutAccent: model.state.autoUnmuteEnabled
+                    ) {
+                        model.toggleAutoUnmute()
+                    }
+
+                    popoverButton(
                         title: editingBridge ? "Hide bridge settings" : "Bridge settings",
                         shortcut: nil
                     ) {
@@ -436,7 +444,12 @@ private struct MenuBarPopoverView: View {
         )
     }
 
-    private func popoverButton(title: String, shortcut: String?, action: @escaping () -> Void) -> some View {
+    private func popoverButton(
+        title: String,
+        shortcut: String?,
+        shortcutAccent: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
         Button(action: action) {
             HStack {
                 Text(title)
@@ -445,8 +458,8 @@ private struct MenuBarPopoverView: View {
                 Spacer()
                 if let shortcut {
                     Text(shortcut)
-                        .font(MiaraFonts.sans(11))
-                        .foregroundStyle(MiaraPalette.charcoalInkMuted)
+                        .font(MiaraFonts.sans(11, weight: shortcutAccent ? .medium : .regular))
+                        .foregroundStyle(shortcutAccent ? MiaraPalette.paleOlive : MiaraPalette.charcoalInkMuted)
                 }
             }
             .padding(.horizontal, 8)

@@ -84,6 +84,7 @@ public struct MonitorStateMachine: Equatable, Sendable {
     public private(set) var isHovering: Bool = false
     public private(set) var isPinned: Bool = false
     public private(set) var isMuted: Bool = true
+    public private(set) var autoUnmuteEnabled: Bool = false
     public private(set) var volume: Double = 0.65
 
     public private(set) var activeAlert: AlertKind?
@@ -97,8 +98,9 @@ public struct MonitorStateMachine: Equatable, Sendable {
     public private(set) var ambientAudioFloor: Double = 0
     public private(set) var audio: AudioSample = .silent
 
-    public init(config: Config = Config()) {
+    public init(config: Config = Config(), autoUnmuteEnabled: Bool = false) {
         self.config = config
+        self.autoUnmuteEnabled = autoUnmuteEnabled
     }
 
     public var currentSleepKey: String? {
@@ -347,6 +349,13 @@ public struct MonitorStateMachine: Equatable, Sendable {
         volume = max(0, min(1, value))
     }
 
+    public mutating func setAutoUnmuteEnabled(_ enabled: Bool) {
+        autoUnmuteEnabled = enabled
+        if !enabled {
+            autoUnmuteDeadline = nil
+        }
+    }
+
     public mutating func recordMotion(at now: Date) {
         guard canTriggerMotionAlert else { return }
         if let snoozed = motionSnoozedUntil, now < snoozed {
@@ -445,7 +454,7 @@ public struct MonitorStateMachine: Equatable, Sendable {
     }
 
     private mutating func maybeStartAutoUnmuteCountdown(now: Date) {
-        guard isMuted else { return }
+        guard autoUnmuteEnabled, isMuted else { return }
         if let suppressed = stayMutedUntil, now < suppressed {
             return
         }
