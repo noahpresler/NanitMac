@@ -127,8 +127,37 @@ final class MonitorStateMachineTests: XCTestCase {
         XCTAssertTrue(sm.isMuted)
     }
 
-    func testSustainedCryingStartsCountdownAndAutoUnmutesUnlessStayMutedClicked() {
+    func testAutoUnmuteDefaultsOffAndCanBeToggledGlobally() {
         var sm = MonitorStateMachine()
+        XCTAssertFalse(sm.autoUnmuteEnabled)
+
+        let t0 = Date(timeIntervalSince1970: 1_700_003_600)
+        sm.applyBridgeStatus(BridgeStatusResponse(ok: true, babies: [makeBaby()]), now: t0)
+
+        let loud = AudioSample(rms: 0.42, bands: [0.6, 0.8, 0.7, 0.5, 0.4])
+        sm.recordAudioSample(loud, at: t0)
+        sm.recordAudioSample(loud, at: t0.addingTimeInterval(3.0))
+        sm.recordSoundAlert(at: t0.addingTimeInterval(3.5))
+        sm.tick(now: t0.addingTimeInterval(10.0))
+
+        // Still expands visually for crying, but never starts countdown or unmutes when disabled.
+        XCTAssertEqual(sm.presentationMode, .alert(.crying))
+        XCTAssertNil(sm.autoUnmuteDeadline)
+        XCTAssertTrue(sm.isMuted)
+
+        // Enabling globally starts the 5s countdown on sustained crying; disabling cancels it mid-flight.
+        sm.setAutoUnmuteEnabled(true)
+        sm.recordSoundAlert(at: t0.addingTimeInterval(12.0))
+        XCTAssertEqual(sm.autoUnmuteSecondsRemaining(now: t0.addingTimeInterval(12.0)), 5)
+
+        sm.setAutoUnmuteEnabled(false)
+        XCTAssertNil(sm.autoUnmuteDeadline)
+        sm.tick(now: t0.addingTimeInterval(18.0))
+        XCTAssertTrue(sm.isMuted)
+    }
+
+    func testSustainedCryingStartsCountdownAndAutoUnmutesUnlessStayMutedClicked() {
+        var sm = MonitorStateMachine(autoUnmuteEnabled: true)
         let t0 = Date(timeIntervalSince1970: 1_700_003_600)
         sm.applyBridgeStatus(BridgeStatusResponse(ok: true, babies: [makeBaby()]), now: t0)
 

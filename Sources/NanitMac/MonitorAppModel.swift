@@ -20,6 +20,8 @@ public final class MonitorAppModel: ObservableObject {
     private var cancellables: Set<AnyCancellable> = []
 
     public init(endpoint: BridgeEndpointConfig = BridgeEndpointConfig()) {
+        let savedAutoUnmute = UserDefaults.standard.bool(forKey: "NanitAutoUnmuteEnabled")
+        self.state = MonitorStateMachine(autoUnmuteEnabled: savedAutoUnmute)
         self.endpoint = endpoint
         self.activeBaseURLString = endpoint.baseURLString
         self.bridgeClient = BridgeClient(config: endpoint)
@@ -233,6 +235,12 @@ public final class MonitorAppModel: ObservableObject {
     public func setVolume(_ vol: Double) {
         state.setVolume(vol)
         syncPlayerAudio()
+    }
+
+    public func toggleAutoUnmute() {
+        let next = !state.autoUnmuteEnabled
+        state.setAutoUnmuteEnabled(next)
+        UserDefaults.standard.set(next, forKey: "NanitAutoUnmuteEnabled")
     }
 
     public func retryConnection() {
