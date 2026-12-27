@@ -35,26 +35,41 @@ public struct MonitorStateMachine: Equatable, Sendable {
         public var cryingSustainedSeconds: TimeInterval
         public var autoUnmuteCountdownSeconds: TimeInterval
         public var stayMutedSuppressionSeconds: TimeInterval
+        public var motionSnoozeSeconds: TimeInterval
         public var cryRMSThreshold: Double
+        public var cryAboveFloorDelta: Double
         public var soundActivityRMSThreshold: Double
         public var motionThreshold: Double
+        public var motionMaxScore: Double
+        public var motionRequiredConsecutiveFrames: Int
+        public var motionFrameMaxGapSeconds: TimeInterval
 
         public init(
             alertSettleSeconds: TimeInterval = 12.0,
             cryingSustainedSeconds: TimeInterval = 2.5,
-            autoUnmuteCountdownSeconds: TimeInterval = 3.0,
+            autoUnmuteCountdownSeconds: TimeInterval = 5.0,
             stayMutedSuppressionSeconds: TimeInterval = 300.0,
+            motionSnoozeSeconds: TimeInterval = 180.0,
             cryRMSThreshold: Double = 0.24,
+            cryAboveFloorDelta: Double = 0.10,
             soundActivityRMSThreshold: Double = 0.11,
-            motionThreshold: Double = 0.035
+            motionThreshold: Double = 0.08,
+            motionMaxScore: Double = 0.65,
+            motionRequiredConsecutiveFrames: Int = 3,
+            motionFrameMaxGapSeconds: TimeInterval = 1.6
         ) {
             self.alertSettleSeconds = alertSettleSeconds
             self.cryingSustainedSeconds = cryingSustainedSeconds
             self.autoUnmuteCountdownSeconds = autoUnmuteCountdownSeconds
             self.stayMutedSuppressionSeconds = stayMutedSuppressionSeconds
+            self.motionSnoozeSeconds = motionSnoozeSeconds
             self.cryRMSThreshold = cryRMSThreshold
+            self.cryAboveFloorDelta = cryAboveFloorDelta
             self.soundActivityRMSThreshold = soundActivityRMSThreshold
             self.motionThreshold = motionThreshold
+            self.motionMaxScore = motionMaxScore
+            self.motionRequiredConsecutiveFrames = motionRequiredConsecutiveFrames
+            self.motionFrameMaxGapSeconds = motionFrameMaxGapSeconds
         }
     }
 
@@ -76,6 +91,10 @@ public struct MonitorStateMachine: Equatable, Sendable {
     public private(set) var cryingStartedAt: Date?
     public private(set) var autoUnmuteDeadline: Date?
     public private(set) var stayMutedUntil: Date?
+    public private(set) var motionSnoozedUntil: Date?
+    public private(set) var consecutiveMotionFrames: Int = 0
+    public private(set) var lastVideoMotionFrameAt: Date?
+    public private(set) var ambientAudioFloor: Double = 0
     public private(set) var audio: AudioSample = .silent
 
     public init(config: Config = Config()) {
@@ -105,6 +124,20 @@ public struct MonitorStateMachine: Equatable, Sendable {
         guard shouldShowMonitor, bridgeConnected else { return false }
         if baby?.cameraSleepMode == true { return false }
         return baby?.videoCapable ?? true
+    }
+
+    /// True only when a nap is actively tracked and telemetry does not indicate an empty crib.
+    public var canTriggerMotionAlert: Bool {
+        guard shouldShowMonitor else { return false }
+        guard let baby, baby.napActive else { return false }
+        if let crib = baby.cribState?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           crib == "empty" || crib == "out_of_crib" || crib == "not_in_crib" || crib == "awake" {
+            return false
+        }
+        if baby.breathingState?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "not_in_view" {
+            return false
+        }
+        return true
     }
 
     public func autoUnmuteSecondsRemaining(now: Date) -> Int? {
@@ -157,6 +190,9 @@ public struct MonitorStateMachine: Equatable, Sendable {
         // When a brand-new nap begins, clear any prior dismissal and auto-reset mute safety.
         let newKey = currentSleepKey
         if newKey != previousKey {
+            motionSnoozedUntil = nil
+            consecutiveMotionFrames = 0
+            lastVideoMotionFrameAt = nil
             if newKey != nil {
                 dismissedForSleepKey = nil
             } else {
@@ -170,6 +206,13 @@ public struct MonitorStateMachine: Equatable, Sendable {
                     isMuted = true
                 }
             }
+        }
+
+        // If crib is now reported empty or nap ended, immediately clear any lingering stir alert.
+        if activeAlert == .motion && !canTriggerMotionAlert {
+            activeAlert = nil
+            lastAlertActivityAt = nil
+            consecutiveMotionFrames = 0
         }
 
         if let chosen, chosen.motionActive {
@@ -198,6 +241,9 @@ public struct MonitorStateMachine: Equatable, Sendable {
             activeAlert = nil
             autoUnmuteDeadline = nil
             cryingStartedAt = nil
+            motionSnoozedUntil = nil
+            consecutiveMotionFrames = 0
+            lastVideoMotionFrameAt = nil
             isMuted = true
         }
     }
@@ -221,7 +267,22 @@ public struct MonitorStateMachine: Equatable, Sendable {
         activeAlert = nil
         autoUnmuteDeadline = nil
         cryingStartedAt = nil
+        motionSnoozedUntil = nil
+        consecutiveMotionFrames = 0
+        lastVideoMotionFrameAt = nil
         isMuted = true
+    }
+
+    /// Collapses a stirring alert back to the calm notch and snoozes motion alerts briefly
+    /// without hiding the monitor for the nap. Crying still breaks through immediately.
+    public mutating func dismissStirAlert(now: Date) {
+        guard activeAlert == .motion else { return }
+        activeAlert = nil
+        lastAlertActivityAt = nil
+        isHovering = false
+        consecutiveMotionFrames = 0
+        lastVideoMotionFrameAt = nil
+        motionSnoozedUntil = now.addingTimeInterval(config.motionSnoozeSeconds)
     }
 
     public mutating func setHovering(_ hovering: Bool) {
@@ -265,7 +326,10 @@ public struct MonitorStateMachine: Equatable, Sendable {
     }
 
     public mutating func recordMotion(at now: Date) {
-        guard shouldShowMonitor else { return }
+        guard canTriggerMotionAlert else { return }
+        if let snoozed = motionSnoozedUntil, now < snoozed {
+            return
+        }
         lastAlertActivityAt = now
         if activeAlert != .crying {
             activeAlert = .motion
@@ -273,8 +337,34 @@ public struct MonitorStateMachine: Equatable, Sendable {
     }
 
     public mutating func recordVideoMotionScore(_ score: Double, at now: Date) {
-        guard score >= config.motionThreshold else { return }
-        recordMotion(at: now)
+        guard canTriggerMotionAlert else {
+            consecutiveMotionFrames = 0
+            lastVideoMotionFrameAt = nil
+            return
+        }
+        if let snoozed = motionSnoozedUntil, now < snoozed {
+            consecutiveMotionFrames = 0
+            lastVideoMotionFrameAt = nil
+            return
+        }
+
+        // Ignore subtle noise below threshold AND whole-frame jumps (IR cut filter / exposure / stream glitch).
+        guard score >= config.motionThreshold, score <= config.motionMaxScore else {
+            consecutiveMotionFrames = 0
+            return
+        }
+
+        if let prev = lastVideoMotionFrameAt,
+           now.timeIntervalSince(prev) <= config.motionFrameMaxGapSeconds {
+            consecutiveMotionFrames += 1
+        } else {
+            consecutiveMotionFrames = 1
+        }
+        lastVideoMotionFrameAt = now
+
+        if consecutiveMotionFrames >= max(1, config.motionRequiredConsecutiveFrames) {
+            recordMotion(at: now)
+        }
     }
 
     public mutating func recordSoundAlert(at now: Date) {
@@ -288,7 +378,13 @@ public struct MonitorStateMachine: Equatable, Sendable {
         audio = sample
         guard shouldShowMonitor else { return }
 
-        if sample.rms >= config.cryRMSThreshold {
+        let effectiveCryThreshold = max(config.cryRMSThreshold, ambientAudioFloor + config.cryAboveFloorDelta)
+
+        if sample.rms >= effectiveCryThreshold {
+            // If there was a gap > 3s since the previous activity, treat this as a fresh crying onset.
+            if let last = lastAlertActivityAt, now.timeIntervalSince(last) > 3.0 {
+                cryingStartedAt = nil
+            }
             lastAlertActivityAt = now
             activeAlert = .crying
             if cryingStartedAt == nil {
@@ -298,15 +394,13 @@ public struct MonitorStateMachine: Equatable, Sendable {
                 maybeStartAutoUnmuteCountdown(now: now)
             }
         } else {
-            if sample.rms >= config.soundActivityRMSThreshold {
-                lastAlertActivityAt = now
-                if activeAlert == nil {
-                    activeAlert = .motion
-                }
-            }
+            // Adapt slowly to steady ambient sound (white noise machine / HVAC) without triggering stirring.
+            let alpha = sample.rms < ambientAudioFloor ? 0.05 : 0.015
+            ambientAudioFloor = ambientAudioFloor + alpha * (sample.rms - ambientAudioFloor)
+
             cryingStartedAt = nil
             // If crying stopped before countdown finished, cancel auto-unmute cleanly.
-            if let deadline = autoUnmuteDeadline, now < deadline, sample.rms < config.soundActivityRMSThreshold {
+            if let deadline = autoUnmuteDeadline, now < deadline, sample.rms < effectiveCryThreshold * 0.7 {
                 autoUnmuteDeadline = nil
             }
         }

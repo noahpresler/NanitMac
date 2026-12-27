@@ -143,18 +143,26 @@
         const pixels = motionCtx.getImageData(0, 0, motionCanvas.width, motionCanvas.height).data;
         const count = motionCanvas.width * motionCanvas.height;
         const luma = new Uint8Array(count);
+        let sumCurr = 0;
         for (let i = 0, p = 0; i < count; i++, p += 4) {
-          luma[i] = (pixels[p] * 77 + pixels[p + 1] * 150 + pixels[p + 2] * 29) >> 8;
+          const y = (pixels[p] * 77 + pixels[p + 1] * 150 + pixels[p + 2] * 29) >> 8;
+          luma[i] = y;
+          sumCurr += y;
         }
         if (prevLuma) {
+          let sumPrev = 0;
+          for (let i = 0; i < count; i++) {
+            sumPrev += prevLuma[i];
+          }
+          // Compensate for global brightness shifts (auto-exposure, IR AGC flicker, ambient light).
+          const meanDelta = (sumCurr - sumPrev) / count;
           let changed = 0;
           for (let i = 0; i < count; i++) {
-            if (Math.abs(luma[i] - prevLuma[i]) > 14) changed++;
+            if (Math.abs((luma[i] - prevLuma[i]) - meanDelta) > 24) changed++;
           }
           const score = changed / count;
-          if (score > 0.01) {
-            post('motion', { score });
-          }
+          // Always report score so quiet frames reset the sustained-motion streak cleanly.
+          post('motion', { score });
         }
         prevLuma = luma;
       } catch (_) {}

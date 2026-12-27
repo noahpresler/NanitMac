@@ -143,7 +143,7 @@ private struct MenuBarPopoverView: View {
 
                 Text(
                     isNapActive
-                        ? MonitorFormatters.asleepSince(model.state.baby?.sleepStartedAt)
+                        ? MonitorFormatters.asleepSince(model.state.baby?.sleepStartedAt, cribState: model.state.baby?.cribState)
                         : "Opens automatically on the next nap"
                 )
                 .font(MiaraFonts.sans(11.5))

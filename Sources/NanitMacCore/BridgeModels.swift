@@ -220,8 +220,9 @@ public enum BridgeJSONDecoder {
 
 public enum MonitorFormatters {
     /// Format elapsed nap duration concisely: "12m", "1h 08m", "11h 15m".
-    public static func napDuration(since start: Date?, now: Date = Date()) -> String {
-        guard let start else { return "Live" }
+    /// Returns nil when no synced nap start time is present (avoiding a noisy "Live" fallback).
+    public static func napDuration(since start: Date?, now: Date = Date()) -> String? {
+        guard let start else { return nil }
         let seconds = max(0, Int(now.timeIntervalSince(start)))
         let totalMinutes = seconds / 60
         let hours = totalMinutes / 60
@@ -232,9 +233,20 @@ public enum MonitorFormatters {
         return String(format: "%dh %02dm", hours, minutes)
     }
 
-    /// Format asleep-since subtitle in Miara voice: "Asleep since 2:14".
-    public static func asleepSince(_ start: Date?, locale: Locale = .current, timeZone: TimeZone = .current) -> String {
-        guard let start else { return "In crib" }
+    /// Format asleep-since subtitle in Miara voice: "Asleep since 2:14", "Crib empty", or "In crib".
+    public static func asleepSince(
+        _ start: Date?,
+        cribState: String? = nil,
+        locale: Locale = .current,
+        timeZone: TimeZone = .current
+    ) -> String {
+        guard let start else {
+            let normalized = cribState?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if normalized == "empty" || normalized == "out_of_crib" || normalized == "not_in_crib" {
+                return "Crib empty"
+            }
+            return "In crib"
+        }
         let df = DateFormatter()
         df.locale = locale
         df.timeZone = timeZone

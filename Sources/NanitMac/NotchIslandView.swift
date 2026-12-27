@@ -9,12 +9,16 @@ struct NotchIslandView: View {
     private var baby: BabyMonitorStatus? { model.state.baby }
     private var isNotchFused: Bool { metrics.hasHardwareNotch && mode != .pinned }
 
-    private var sleepDurationText: String {
+    private var sleepDurationText: String? {
         MonitorFormatters.napDuration(since: baby?.sleepStartedAt, now: model.now)
     }
 
+    private var hasNapTimer: Bool {
+        sleepDurationText != nil
+    }
+
     private var asleepSinceText: String {
-        MonitorFormatters.asleepSince(baby?.sleepStartedAt)
+        MonitorFormatters.asleepSince(baby?.sleepStartedAt, cribState: baby?.cribState)
     }
 
     var body: some View {
@@ -68,6 +72,7 @@ struct NotchIslandView: View {
                             .fill(MiaraPalette.paleOlive)
                             .frame(height: 2)
                             .padding(.horizontal, 20)
+                            .padding(.bottom, 1)
                     }
                 }
                 .shadow(color: .black.opacity(0.24), radius: 8, y: 3)
@@ -127,7 +132,7 @@ struct NotchIslandView: View {
     }
 
     private var bezelStopFraction: CGFloat {
-        let totalHeight = metrics.panelSize(for: mode).height
+        let totalHeight = metrics.panelSize(for: mode, hasNapTimer: hasNapTimer).height
         guard totalHeight > 0 else { return 0.15 }
         return min(0.5, metrics.notchHeight / totalHeight)
     }
@@ -188,19 +193,23 @@ struct NotchIslandView: View {
                             .strokeBorder(MiaraPalette.paleOlive.opacity(0.28), lineWidth: 0.5)
                     )
             }
+            .frame(maxWidth: isNotchFused ? .infinity : nil, alignment: .leading)
 
             if isNotchFused {
-                Spacer(minLength: metrics.notchWidth + 8)
+                Color.clear
+                    .frame(width: metrics.notchWidth + 10)
             } else {
                 Spacer(minLength: 10)
             }
 
             HStack(spacing: 6) {
-                Text(sleepDurationText)
-                    .font(MiaraFonts.serif(13))
-                    .monospacedDigit()
-                    .foregroundStyle(MiaraPalette.charcoalInk)
-                    .lineLimit(1)
+                if let duration = sleepDurationText {
+                    Text(duration)
+                        .font(MiaraFonts.serif(13))
+                        .monospacedDigit()
+                        .foregroundStyle(MiaraPalette.charcoalInk)
+                        .lineLimit(1)
+                }
 
                 AudioWaveformView(
                     bands: Array(model.state.audio.bands.prefix(3)),
@@ -210,6 +219,7 @@ struct NotchIslandView: View {
                     maxHeight: 11
                 )
             }
+            .frame(maxWidth: isNotchFused ? .infinity : nil, alignment: .trailing)
         }
         .padding(.horizontal, isNotchFused ? 11 : 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -234,12 +244,18 @@ struct NotchIslandView: View {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                             .strokeBorder(accent.opacity(0.5), lineWidth: 0.75)
                     )
+                    .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .onTapGesture {
+                        model.expandFromAlert()
+                    }
 
-                livePill(dotColor: accent, text: kind == .crying ? "Live" : "Motion")
-                    .padding(7)
+                if model.streamPhase == .reconnecting {
+                    statusPill(dotColor: MiaraPalette.daylightDark, text: "Reconnecting…")
+                        .padding(7)
+                }
             }
 
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         AudioWaveformView(
@@ -251,6 +267,14 @@ struct NotchIslandView: View {
                             .font(MiaraFonts.sans(12, weight: .semibold))
                             .foregroundStyle(accent)
                             .lineLimit(1)
+
+                        if let duration = sleepDurationText {
+                            Text("· \(duration)")
+                                .font(MiaraFonts.sans(11.5))
+                                .monospacedDigit()
+                                .foregroundStyle(MiaraPalette.charcoalInkMuted)
+                                .lineLimit(1)
+                        }
                     }
 
                     if let countdown, kind == .crying {
@@ -262,6 +286,18 @@ struct NotchIslandView: View {
                 }
 
                 Spacer(minLength: 4)
+
+                if kind == .motion {
+                    Button {
+                        model.dismissStirAlert()
+                    } label: {
+                        Image(systemName: "chevron.up")
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                    .buttonStyle(MiaraIconMutedButtonStyle())
+                    .help("Collapse stir alert")
+                    .accessibilityLabel("Collapse stir alert")
+                }
 
                 if countdown != nil, kind == .crying {
                     Button("Stay muted") {
@@ -320,8 +356,8 @@ struct NotchIslandView: View {
                     .padding(.bottom, -2)
             }
 
-            // Header: Newsreader name (truncates cleanly) + non-wrapping elapsed nap figure
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
+            // Header: Newsreader name (truncates cleanly) + optional synced nap duration
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(baby?.name ?? "Nursery")
                         .font(MiaraFonts.serif(18))
@@ -335,14 +371,16 @@ struct NotchIslandView: View {
                 }
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
 
-                Text(sleepDurationText)
-                    .font(MiaraFonts.serif(18))
-                    .monospacedDigit()
-                    .foregroundStyle(MiaraPalette.paleOlive)
-                    .fixedSize()
+                if let duration = sleepDurationText {
+                    Text(duration)
+                        .font(MiaraFonts.serif(18))
+                        .monospacedDigit()
+                        .foregroundStyle(MiaraPalette.paleOlive)
+                        .fixedSize()
+                }
             }
 
-            // 16:9 Live Video Frame
+            // 16:9 Video Frame (clean when live; only shows Reconnecting pill on a stalled frame)
             ZStack(alignment: .topLeading) {
                 videoBox(cornerRadius: 12)
                     .frame(height: 158)
@@ -351,13 +389,10 @@ struct NotchIslandView: View {
                             .strokeBorder(MiaraPalette.charcoalHairline, lineWidth: 0.5)
                     )
 
-                livePill(
-                    dotColor: model.state.activeAlert == .crying
-                        ? MiaraPalette.clayDark
-                        : (model.state.activeAlert == .motion ? MiaraPalette.daylightDark : MiaraPalette.healthDark),
-                    text: model.streamPhase == .live ? "Live" : "Connecting…"
-                )
-                .padding(8)
+                if model.streamPhase == .reconnecting {
+                    statusPill(dotColor: MiaraPalette.daylightDark, text: "Reconnecting…")
+                        .padding(8)
+                }
             }
 
             // Telemetry Strip (Room temp/humidity + Breathing BPM; omits missing values gracefully)
@@ -510,7 +545,7 @@ struct NotchIslandView: View {
         ZStack {
             LiveVideoSurface(webView: model.player.webView)
 
-            if model.streamPhase != .live {
+            if model.streamPhase != .live && model.streamPhase != .reconnecting {
                 ZStack {
                     MiaraPalette.charcoalSurface
                     if cornerRadius >= 8 {
@@ -524,7 +559,7 @@ struct NotchIslandView: View {
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
     }
 
-    private func livePill(dotColor: Color, text: String) -> some View {
+    private func statusPill(dotColor: Color, text: String) -> some View {
         HStack(spacing: 5) {
             Circle()
                 .fill(dotColor)
@@ -535,7 +570,7 @@ struct NotchIslandView: View {
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 3)
-        .background(MiaraPalette.standGround.opacity(0.78), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .background(MiaraPalette.standGround.opacity(0.82), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 }
 
@@ -564,7 +599,7 @@ struct MiaraPrimaryButtonStyle: ButtonStyle {
             .font(MiaraFonts.sans(12, weight: .semibold))
             .foregroundStyle(MiaraPalette.onPrimaryDark)
             .padding(.horizontal, 11)
-            .padding(.vertical, 6)
+            .frame(height: 26)
             .background(MiaraPalette.paleOlive, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .opacity(configuration.isPressed ? 0.85 : 1.0)
             .scaleEffect(configuration.isPressed ? 0.98 : 1.0)
@@ -578,7 +613,23 @@ struct MiaraMutedButtonStyle: ButtonStyle {
             .font(MiaraFonts.sans(12, weight: .medium))
             .foregroundStyle(MiaraPalette.charcoalInk)
             .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .frame(height: 26)
+            .background(MiaraPalette.charcoalMuted, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(MiaraPalette.charcoalHairline, lineWidth: 0.5)
+            )
+            .opacity(configuration.isPressed ? 0.82 : 1.0)
+            .scaleEffect(configuration.isPressed ? 0.98 : 1.0)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+struct MiaraIconMutedButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(MiaraPalette.charcoalInk)
+            .frame(width: 26, height: 26)
             .background(MiaraPalette.charcoalMuted, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)

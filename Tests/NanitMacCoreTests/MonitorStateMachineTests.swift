@@ -7,6 +7,8 @@ final class MonitorStateMachineTests: XCTestCase {
         napActive: Bool = true,
         asleep: Bool = true,
         startedAt: Date? = Date(timeIntervalSince1970: 1_700_000_000),
+        cribState: String? = "in_crib",
+        breathingState: String? = "monitoring",
         cameraSleepMode: Bool? = false
     ) -> BabyMonitorStatus {
         BabyMonitorStatus(
@@ -17,11 +19,12 @@ final class MonitorStateMachineTests: XCTestCase {
             settling: false,
             napActive: napActive,
             sleepStartedAt: startedAt,
+            cribState: cribState,
             roomTempC: 21.4,
             humidity: 46,
             nightVision: true,
             cameraSleepMode: cameraSleepMode,
-            breathingState: "monitoring",
+            breathingState: breathingState,
             breathingBPM: 26,
             videoCapable: true,
             streamWarm: true
@@ -71,9 +74,9 @@ final class MonitorStateMachineTests: XCTestCase {
         XCTAssertEqual(sm.presentationMode, .alert(.crying))
         XCTAssertNil(sm.autoUnmuteDeadline)
 
-        // Sustained crying past 2.5s triggers 3s countdown
+        // Sustained crying past 2.5s triggers 5s countdown
         sm.recordAudioSample(loud, at: t0.addingTimeInterval(2.6))
-        XCTAssertEqual(sm.autoUnmuteSecondsRemaining(now: t0.addingTimeInterval(2.6)), 3)
+        XCTAssertEqual(sm.autoUnmuteSecondsRemaining(now: t0.addingTimeInterval(2.6)), 5)
         XCTAssertTrue(sm.isMuted)
 
         // Clicking "Stay muted" cancels countdown and suppresses auto-unmute
@@ -87,13 +90,96 @@ final class MonitorStateMachineTests: XCTestCase {
         XCTAssertNil(sm.autoUnmuteDeadline)
         XCTAssertTrue(sm.isMuted)
 
-        // After suppression expires, sustained crying auto-unmutes after 3s countdown
+        // After suppression expires, sustained crying auto-unmutes after 5s countdown
         let tLater = t0.addingTimeInterval(320.0)
         sm.recordAudioSample(loud, at: tLater)
         sm.recordAudioSample(loud, at: tLater.addingTimeInterval(2.6))
-        XCTAssertNotNil(sm.autoUnmuteDeadline)
-        sm.tick(now: tLater.addingTimeInterval(5.7))
+        XCTAssertEqual(sm.autoUnmuteSecondsRemaining(now: tLater.addingTimeInterval(2.6)), 5)
+        // Still muted at 4.5s into countdown
+        sm.tick(now: tLater.addingTimeInterval(7.1))
+        XCTAssertTrue(sm.isMuted)
+        // Unmuted after 5s countdown completes (2.6 + 5.0 = 7.6)
+        sm.tick(now: tLater.addingTimeInterval(7.7))
         XCTAssertFalse(sm.isMuted)
+    }
+
+    func testDismissStirAlertCollapsesToCalmWithSnoozeWhileCryingBreaksThrough() {
+        var sm = MonitorStateMachine()
+        let t0 = Date(timeIntervalSince1970: 1_700_003_600)
+        sm.applyBridgeStatus(BridgeStatusResponse(ok: true, babies: [makeBaby()]), now: t0)
+
+        sm.recordMotion(at: t0)
+        XCTAssertEqual(sm.presentationMode, .alert(.motion))
+
+        // Dismissing stir collapses to calm without hiding monitor for the nap
+        sm.dismissStirAlert(now: t0.addingTimeInterval(2.0))
+        XCTAssertEqual(sm.presentationMode, .calm)
+        XCTAssertTrue(sm.shouldShowMonitor)
+        XCTAssertFalse(sm.isDismissedForCurrentNap)
+
+        // Motion during the 3-minute snooze stays suppressed
+        sm.recordMotion(at: t0.addingTimeInterval(60.0))
+        XCTAssertEqual(sm.presentationMode, .calm)
+
+        // Sustained video motion during snooze also stays suppressed
+        sm.recordVideoMotionScore(0.15, at: t0.addingTimeInterval(61.0))
+        sm.recordVideoMotionScore(0.15, at: t0.addingTimeInterval(61.5))
+        sm.recordVideoMotionScore(0.15, at: t0.addingTimeInterval(62.0))
+        XCTAssertEqual(sm.presentationMode, .calm)
+
+        // Crying breaks through motion snooze immediately
+        sm.recordSoundAlert(at: t0.addingTimeInterval(65.0))
+        XCTAssertEqual(sm.presentationMode, .alert(.crying))
+
+        // After snooze expires (> 182s), motion expands again cleanly
+        sm.tick(now: t0.addingTimeInterval(185.0))
+        XCTAssertEqual(sm.presentationMode, .calm)
+        sm.recordMotion(at: t0.addingTimeInterval(186.0))
+        XCTAssertEqual(sm.presentationMode, .alert(.motion))
+    }
+
+    func testFalseStirringFilteredForNoiseSingleFramesAndEmptyCrib() {
+        var sm = MonitorStateMachine()
+        let t0 = Date(timeIntervalSince1970: 1_700_003_600)
+        sm.applyBridgeStatus(BridgeStatusResponse(ok: true, babies: [makeBaby()]), now: t0)
+
+        // Steady room/white noise (e.g. rms = 0.16) never triggers stirring
+        let whiteNoise = AudioSample(rms: 0.16, bands: [0.3, 0.3, 0.3, 0.3, 0.3])
+        for i in 0..<20 {
+            sm.recordAudioSample(whiteNoise, at: t0.addingTimeInterval(Double(i) * 0.1))
+        }
+        XCTAssertEqual(sm.presentationMode, .calm)
+
+        // Single-frame or two-frame video glitches and whole-frame exposure jumps don't trigger stirring
+        sm.recordVideoMotionScore(0.14, at: t0.addingTimeInterval(5.0))
+        sm.recordVideoMotionScore(0.14, at: t0.addingTimeInterval(5.5))
+        sm.recordVideoMotionScore(0.01, at: t0.addingTimeInterval(6.0)) // quiet frame resets streak
+        XCTAssertEqual(sm.presentationMode, .calm)
+
+        // Whole-frame IR cut-filter jump (> 0.65) is ignored
+        sm.recordVideoMotionScore(0.85, at: t0.addingTimeInterval(7.0))
+        sm.recordVideoMotionScore(0.85, at: t0.addingTimeInterval(7.5))
+        sm.recordVideoMotionScore(0.85, at: t0.addingTimeInterval(8.0))
+        XCTAssertEqual(sm.presentationMode, .calm)
+
+        // 3 consecutive real motion frames (~1.5s) during active nap DO trigger stirring
+        sm.recordVideoMotionScore(0.14, at: t0.addingTimeInterval(10.0))
+        sm.recordVideoMotionScore(0.15, at: t0.addingTimeInterval(10.5))
+        XCTAssertEqual(sm.presentationMode, .calm)
+        sm.recordVideoMotionScore(0.16, at: t0.addingTimeInterval(11.0))
+        XCTAssertEqual(sm.presentationMode, .alert(.motion))
+
+        // Transitioning to empty crib immediately clears stirring and blocks future motion alerts
+        let emptyCrib = makeBaby(napActive: false, asleep: false, startedAt: nil, cribState: "empty", breathingState: "off")
+        sm.setManualWatch(true)
+        sm.applyBridgeStatus(BridgeStatusResponse(ok: true, babies: [emptyCrib]), now: t0.addingTimeInterval(12.0))
+        XCTAssertEqual(sm.presentationMode, .calm)
+
+        sm.recordMotion(at: t0.addingTimeInterval(13.0))
+        sm.recordVideoMotionScore(0.20, at: t0.addingTimeInterval(13.5))
+        sm.recordVideoMotionScore(0.20, at: t0.addingTimeInterval(14.0))
+        sm.recordVideoMotionScore(0.20, at: t0.addingTimeInterval(14.5))
+        XCTAssertEqual(sm.presentationMode, .calm)
     }
 
     func testPinDetachesAndUnpinReturnsToCalm() {
@@ -184,7 +270,10 @@ final class MonitorStateMachineTests: XCTestCase {
         XCTAssertNil(MonitorFormatters.breathingSummary(state: "off", bpm: nil))
 
         let start = Date(timeIntervalSince1970: 1_700_000_000)
+        XCTAssertNil(MonitorFormatters.napDuration(since: nil, now: start))
         XCTAssertEqual(MonitorFormatters.napDuration(since: start, now: start.addingTimeInterval(68 * 60)), "1h 08m")
         XCTAssertEqual(MonitorFormatters.napDuration(since: start, now: start.addingTimeInterval(675 * 60)), "11h 15m")
+        XCTAssertEqual(MonitorFormatters.asleepSince(nil, cribState: "empty"), "Crib empty")
+        XCTAssertEqual(MonitorFormatters.asleepSince(nil, cribState: "in_crib"), "In crib")
     }
 }

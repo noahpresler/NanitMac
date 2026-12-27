@@ -45,17 +45,20 @@ public struct DisplayNotchMetrics: Equatable {
     }
 
     /// Computes the panel size for a given presentation mode on this display.
-    public func panelSize(for mode: MonitorPresentation) -> NSSize {
+    public func panelSize(for mode: MonitorPresentation, hasNapTimer: Bool = true) -> NSSize {
         switch mode {
         case .hidden:
             return NSSize(width: 1, height: 1)
         case .calm:
             if hasHardwareNotch {
-                // Physical notch width + ~68pt wing on each side (dot+micro-thumb left, timer+bars right)
-                let width = max(316, ceil(notchWidth + 140))
+                // Symmetric mirrored wings around the fixed physical notch:
+                // 66pt per wing when showing elapsed nap timer (e.g. "1h 08m"), 54pt per wing without timer.
+                let wingMargin: CGFloat = hasNapTimer ? 164 : 140
+                let minWidth: CGFloat = hasNapTimer ? 348 : 324
+                let width = max(minWidth, ceil(notchWidth + wingMargin))
                 return NSSize(width: width, height: notchHeight)
             } else {
-                return NSSize(width: 178, height: 32)
+                return NSSize(width: hasNapTimer ? 178 : 118, height: 32)
             }
         case .alert(let kind):
             let topPad: CGFloat = hasHardwareNotch ? notchHeight : 8
@@ -73,8 +76,8 @@ public struct DisplayNotchMetrics: Equatable {
     }
 
     /// Computes the screen frame for anchored modes (or clamped pinned frame for moveable PiP mode).
-    public func panelFrame(for mode: MonitorPresentation, pinnedOrigin: NSPoint?) -> NSRect {
-        let size = panelSize(for: mode)
+    public func panelFrame(for mode: MonitorPresentation, pinnedOrigin: NSPoint?, hasNapTimer: Bool = true) -> NSRect {
+        let size = panelSize(for: mode, hasNapTimer: hasNapTimer)
 
         if mode == .pinned {
             let origin: NSPoint

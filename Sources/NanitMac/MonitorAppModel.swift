@@ -156,6 +156,11 @@ public final class MonitorAppModel: ObservableObject {
         hoverOutTask?.cancel()
         hoverOutTask = nil
         if hovering {
+            // Keep active alert controls (collapse chevron / Stay muted / Listen) pinned in place
+            // when the cursor enters an alert card; clicking the video expands on demand.
+            if case .alert = state.presentationMode {
+                return
+            }
             state.setHovering(true)
         } else {
             // Brief grace period prevents accidental collapse when cursor grazes the edge.
@@ -165,6 +170,18 @@ public final class MonitorAppModel: ObservableObject {
                 self?.state.setHovering(false)
             }
         }
+    }
+
+    public func expandFromAlert() {
+        hoverOutTask?.cancel()
+        hoverOutTask = nil
+        state.setHovering(true)
+    }
+
+    public func dismissStirAlert() {
+        hoverOutTask?.cancel()
+        hoverOutTask = nil
+        state.dismissStirAlert(now: Date())
     }
 
     public func toggleManualWatch() {

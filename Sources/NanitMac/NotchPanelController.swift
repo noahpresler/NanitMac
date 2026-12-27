@@ -3,6 +3,11 @@ import Combine
 import NanitMacCore
 import SwiftUI
 
+private struct PanelPresentationKey: Equatable {
+    let mode: MonitorPresentation
+    let hasNapTimer: Bool
+}
+
 private final class FloatingMonitorPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
@@ -19,6 +24,7 @@ public final class NotchPanelController: NSObject, NSWindowDelegate {
     private var activeScreen: NSScreen
     private var metrics: DisplayNotchMetrics
     private var lastMode: MonitorPresentation = .hidden
+    private var lastHasNapTimer: Bool = false
     private var pinnedOrigin: NSPoint?
     private var isProgrammaticallyMoving = false
 
@@ -62,11 +68,16 @@ public final class NotchPanelController: NSObject, NSWindowDelegate {
         p.delegate = self
 
         model.$state
-            .map(\.presentationMode)
+            .map { state in
+                PanelPresentationKey(
+                    mode: state.presentationMode,
+                    hasNapTimer: state.baby?.sleepStartedAt != nil
+                )
+            }
             .removeDuplicates()
             .receive(on: RunLoop.main)
-            .sink { [weak self] mode in
-                self?.applyPresentationMode(mode, animated: true)
+            .sink { [weak self] key in
+                self?.applyPresentationMode(key.mode, hasNapTimer: key.hasNapTimer, animated: true)
             }
             .store(in: &cancellables)
 
@@ -87,7 +98,11 @@ public final class NotchPanelController: NSObject, NSWindowDelegate {
             }
         }
 
-        applyPresentationMode(model.state.presentationMode, animated: false)
+        applyPresentationMode(
+            model.state.presentationMode,
+            hasNapTimer: model.state.baby?.sleepStartedAt != nil,
+            animated: false
+        )
     }
 
     deinit {
@@ -116,14 +131,15 @@ public final class NotchPanelController: NSObject, NSWindowDelegate {
         metrics = newMetrics
         hostingController.rootView = NotchPanelRootView(model: model, metrics: newMetrics)
         if lastMode != .hidden {
-            let target = metrics.panelFrame(for: lastMode, pinnedOrigin: pinnedOrigin)
+            let target = metrics.panelFrame(for: lastMode, pinnedOrigin: pinnedOrigin, hasNapTimer: lastHasNapTimer)
             setPanelFrame(target, animated: false)
         }
     }
 
-    private func applyPresentationMode(_ mode: MonitorPresentation, animated: Bool) {
+    private func applyPresentationMode(_ mode: MonitorPresentation, hasNapTimer: Bool, animated: Bool) {
         let previousMode = lastMode
         lastMode = mode
+        lastHasNapTimer = hasNapTimer
 
         if mode == .hidden {
             panel.orderOut(nil)
@@ -143,7 +159,7 @@ public final class NotchPanelController: NSObject, NSWindowDelegate {
 
         hostingController.rootView = NotchPanelRootView(model: model, metrics: metrics)
 
-        let targetFrame = metrics.panelFrame(for: mode, pinnedOrigin: pinnedOrigin)
+        let targetFrame = metrics.panelFrame(for: mode, pinnedOrigin: pinnedOrigin, hasNapTimer: hasNapTimer)
         let shouldAnimate = animated && previousMode != .hidden
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
 
